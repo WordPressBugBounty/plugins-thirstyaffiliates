@@ -373,6 +373,23 @@ class Link_Picker implements Model_Interface , Initiable_Interface {
     }
 
     /**
+     * Send Document-Isolation-Policy on a Thickbox popup when the editor page that opened it is isolated.
+     *
+     * WP 7.1+ isolates post edit screens in Chromium 137+ (client-side media processing). A same-origin
+     * popup iframe without the matching policy can't reach parent.ThirstyLinkPicker, so its buttons do
+     * nothing. The opener adds ta_isolated=1 only when window.crossOriginIsolated is true, because a
+     * mismatch in either direction blocks access.
+     *
+     * @since 3.12.3
+     * @access private
+     */
+    private function maybe_send_isolation_header() {
+
+        if ( isset( $_GET[ 'ta_isolated' ] ) && '1' === $_GET[ 'ta_isolated' ] && ! headers_sent() ) // phpcs:ignore WordPress.Security.NonceVerification.Recommended
+            header( 'Document-Isolation-Policy: isolate-and-credentialless' );
+    }
+
+    /**
      * AJAX function to display the advance add affiliate link thickbox content.
      *
      * @since 3.0.0
@@ -383,6 +400,8 @@ class Link_Picker implements Model_Interface , Initiable_Interface {
 
         if ( ! defined( 'DOING_AJAX' ) || ! DOING_AJAX || ! current_user_can( apply_filters( 'ta_enable_advance_link_picker' , 'edit_posts' ) ) )
             wp_die( "You're not allowed to do this." );
+
+        $this->maybe_send_isolation_header();
 
         $post_id         = isset( $_REQUEST[ 'post_id' ] ) ? intval( $_REQUEST[ 'post_id' ] ) : 0;
         $affiliate_links = $this->_helper_functions->search_affiliate_links_query();
@@ -396,7 +415,7 @@ class Link_Picker implements Model_Interface , Initiable_Interface {
         wp_enqueue_style( 'jquery_tiptip' , $this->_constants->CSS_ROOT_URL() . 'lib/jquery-tiptip/jquery-tiptip.css' , array() , $this->_constants->VERSION() , 'all' );
         wp_enqueue_style( 'ta_advance_link_picker_css' , $this->_constants->JS_ROOT_URL() . 'app/advance_link_picker/dist/advance-link-picker.css' , array( 'dashicons' ) , $this->_constants->VERSION() , 'all' );
         wp_enqueue_style( 'selectize' , $this->_constants->JS_ROOT_URL() . 'lib/selectize/selectize.default.css' , array() , Plugin_Constants::VERSION , 'all' );
-        wp_enqueue_script( 'jquery_tiptip' , $this->_constants->JS_ROOT_URL() . 'lib/jquery-tiptip/jquery.tipTip.min.js' , array() , $this->_constants->VERSION() );
+        wp_enqueue_script( 'jquery_tiptip' , $this->_constants->JS_ROOT_URL() . 'lib/jquery-tiptip/jquery.tipTip.min.js' , array( 'jquery' ) , $this->_constants->VERSION() );
         wp_enqueue_script( 'ta_advance_link_picker_js' , $this->_constants->JS_ROOT_URL() . 'app/advance_link_picker/dist/advance-link-picker.js' , array( 'jquery_tiptip' ) , $this->_constants->VERSION() );
         wp_enqueue_script( 'selectize' , $this->_constants->JS_ROOT_URL() . 'lib/selectize/selectize.min.js' , array() , Plugin_Constants::VERSION );
 
@@ -468,6 +487,8 @@ class Link_Picker implements Model_Interface , Initiable_Interface {
 
         if ( ! defined( 'DOING_AJAX' ) || ! DOING_AJAX || ! current_user_can( apply_filters( 'ta_enable_quick_add_affiliate_link' , 'publish_posts' ) ) )
             wp_die( "You're not allowed to do this." );
+
+        $this->maybe_send_isolation_header();
 
         $post_id               = isset( $_REQUEST[ 'post_id' ] ) ? intval( $_REQUEST[ 'post_id' ] ) : 0;
         $redirect_types        = $this->_constants->REDIRECT_TYPES();
@@ -618,6 +639,8 @@ class Link_Picker implements Model_Interface , Initiable_Interface {
 
         if ( ! defined( 'DOING_AJAX' ) || ! DOING_AJAX || ! current_user_can( apply_filters( 'ta_edit_affiliate_link_shortcode' , 'publish_posts' ) ) )
             wp_die( "You're not allowed to do this." );
+
+        $this->maybe_send_isolation_header();
 
         $post_id = isset( $_REQUEST[ 'post_id' ] ) ? intval( $_REQUEST[ 'post_id' ] ) : 0;
 

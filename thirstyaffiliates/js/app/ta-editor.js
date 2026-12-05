@@ -17,6 +17,20 @@ jQuery( document ).ready( function($) {
         },
 
         /**
+         * Query string flag telling TA's popup endpoints that this page is cross-origin isolated.
+         *
+         * WP 7.1+ sends Document-Isolation-Policy on post edit screens in Chromium. The Thickbox
+         * popups are iframes that read parent.ThirstyLinkPicker, which the browser blocks unless the
+         * popup sends the same policy. Put it right after the action, before any user-supplied
+         * value: Thickbox drops everything from "TB_" on, and the browser drops everything after "#".
+         *
+         * @since 3.12.3
+         */
+        isolation_query: function() {
+            return window.crossOriginIsolated ? '&ta_isolated=1' : '';
+        },
+
+        /**
          * Resize and reposition thickbox.
          *
          * @since 3.1.0
@@ -46,9 +60,9 @@ jQuery( document ).ready( function($) {
     			text_component = ThirstyLinkPicker.html_editor[0];
 
     		// IE version
-    		if (parent.document.selection != undefined) {
+    		if (document.selection != undefined) {
     			text_component.focus();
-    			sel = parent.document.selection.createRange();
+    			sel = document.selection.createRange();
     			selected_text.text  = sel.text;
     			selected_text.start = sel.start;
     			selected_text.end   = sel.end;
@@ -73,7 +87,7 @@ jQuery( document ).ready( function($) {
          */
         replace_html_editor_selected_text : function( text , append = false ) {
 
-            var el  = parent.document.getElementById("replycontent"),
+            var el  = document.getElementById("replycontent"),
                 sel = ThirstyLinkPicker.get_html_editor_selection(),
                 val;
 
@@ -166,7 +180,7 @@ jQuery( document ).ready( function($) {
     function ta_display_affiliate_link_thickbox() {
 
         var post_id = $( '#post_ID' ).val();
-        tb_show( 'Add Affiliate Link' , window.ajaxurl + '?action=ta_advanced_add_affiliate_link&post_id=' + post_id + '&height=640&width=640&html_editor=true&TB_iframe=false' );
+        tb_show( 'Add Affiliate Link' , window.ajaxurl + '?action=ta_advanced_add_affiliate_link' + ThirstyLinkPicker.isolation_query() + '&post_id=' + post_id + '&height=640&width=640&html_editor=true&TB_iframe=false' );
         ThirstyLinkPicker.resize_thickbox();
     }
 
@@ -182,7 +196,7 @@ jQuery( document ).ready( function($) {
 
         setTimeout(function(){
             var selection = ThirstyLinkPicker.get_html_editor_selection().text;
-            tb_show( 'Quick Add Affiliate Link' , window.ajaxurl + '?action=ta_quick_add_affiliate_link_thickbox&post_id=' + post_id + '&height=500&width=500&selection=' + selection + '&html_editor=true&TB_iframe=false' );
+            tb_show( 'Quick Add Affiliate Link' , window.ajaxurl + '?action=ta_quick_add_affiliate_link_thickbox' + ThirstyLinkPicker.isolation_query() + '&post_id=' + post_id + '&height=500&width=500&html_editor=true&selection=' + encodeURIComponent( selection ).replace( /TB_/g , 'TB%5F' ) + '&TB_iframe=false' );
             ThirstyLinkPicker.resize_thickbox();
         }, timeout );
     }

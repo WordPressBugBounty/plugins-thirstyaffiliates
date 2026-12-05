@@ -166,7 +166,7 @@ class Script_Loader implements Model_Interface {
 
                 wp_enqueue_script( 'clipboard' );
                 wp_enqueue_style( 'jquery_tiptip' , $this->_constants->CSS_ROOT_URL() . 'lib/jquery-tiptip/jquery-tiptip.css' , array() , Plugin_Constants::VERSION , 'all' );
-                wp_enqueue_script( 'jquery_tiptip' , $this->_constants->JS_ROOT_URL() . 'lib/jquery-tiptip/jquery.tipTip.min.js' , array() , Plugin_Constants::VERSION , true );
+                wp_enqueue_script( 'jquery_tiptip' , $this->_constants->JS_ROOT_URL() . 'lib/jquery-tiptip/jquery.tipTip.min.js' , array( 'jquery' ) , Plugin_Constants::VERSION , true );
 
             }
 
@@ -181,7 +181,7 @@ class Script_Loader implements Model_Interface {
             wp_enqueue_media();
             wp_dequeue_script( 'autosave' ); // Disable autosave
             wp_enqueue_script( 'thickbox' , true );
-            wp_enqueue_script( 'jquery_tiptip' , $this->_constants->JS_ROOT_URL() . 'lib/jquery-tiptip/jquery.tipTip.min.js' , array() , Plugin_Constants::VERSION , true );
+            wp_enqueue_script( 'jquery_tiptip' , $this->_constants->JS_ROOT_URL() . 'lib/jquery-tiptip/jquery.tipTip.min.js' , array( 'jquery' ) , Plugin_Constants::VERSION , true );
             wp_enqueue_script( 'ta_affiliate-link-page_js' , $this->_constants->JS_ROOT_URL() . 'app/affiliate_link_page/dist/affiliate-link-page.js' , array() , Plugin_Constants::VERSION , true );
 
             wp_localize_script( 'ta_affiliate-link-page_js', 'ta_affiliate_link_page_params', array(

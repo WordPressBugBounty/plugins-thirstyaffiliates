@@ -5,8 +5,16 @@ jQuery( document ).on( 'wp-before-tinymce-init' , function( event , init ) {
 
 jQuery( document ).on( 'tinymce-editor-setup', function( event, editor ) {
 
+    // Get ta_editor_var from this window, or from the parent window (page builders).
+    // The parent check is wrapped in try/catch because a cross-origin parent
+    // (e.g. WordPress Playground) throws a SecurityError on access.
+    var ta_editor_var = window.ta_editor_var;
+    if ( typeof ta_editor_var != 'object' ) {
+        try { ta_editor_var = parent.ta_editor_var; } catch ( e ) {}
+    }
+
     // don't run the file if global variable is not defined.
-    if( typeof parent.ta_editor_var != 'object' )
+    if( typeof ta_editor_var != 'object' )
         return;
 
     var $ = window.jQuery,
@@ -64,7 +72,7 @@ jQuery( document ).on( 'tinymce-editor-setup', function( event, editor ) {
     editor.addCommand( 'thirstylink_advance' , function() {
 
         var post_id = $( '#post_ID' ).val(),
-            style = parent.ta_editor_var.insertion_type === "shortcode" ? 'box-shadow: none; border: 1px solid #999; text-decoration: none; color: inherit;' : '';
+            style = ta_editor_var.insertion_type === "shortcode" ? 'box-shadow: none; border: 1px solid #999; text-decoration: none; color: inherit;' : '';
 
         removePlaceholders();
         editor.execCommand( 'mceInsertLink', false, {
@@ -84,7 +92,7 @@ jQuery( document ).on( 'tinymce-editor-setup', function( event, editor ) {
 
         editor.execCommand( "Unlink" , false , false );
 
-        tb_show( 'Add Affiliate Link' , window.ajaxurl + '?action=ta_advanced_add_affiliate_link&post_id=' + post_id + '&height=640&width=640&TB_iframe=false' );
+        tb_show( 'Add Affiliate Link' , window.ajaxurl + '?action=ta_advanced_add_affiliate_link' + ThirstyLinkPicker.isolation_query() + '&post_id=' + post_id + '&height=640&width=640&TB_iframe=false' );
         ThirstyLinkPicker.resize_thickbox();
 
         inputInstance.reset();
@@ -97,7 +105,7 @@ jQuery( document ).on( 'tinymce-editor-setup', function( event, editor ) {
 
         ThirstyLinkPicker.editor = editor;
 
-        tb_show( 'Quick Add Affiliate Link' , window.ajaxurl + '?action=ta_quick_add_affiliate_link_thickbox&post_id=' + post_id + '&height=500&width=500&selection=' + selection + '&TB_iframe=false' );
+        tb_show( 'Quick Add Affiliate Link' , window.ajaxurl + '?action=ta_quick_add_affiliate_link_thickbox' + ThirstyLinkPicker.isolation_query() + '&post_id=' + post_id + '&height=500&width=500&selection=' + encodeURIComponent( selection ).replace( /TB_/g , 'TB%5F' ) + '&TB_iframe=false' );
         ThirstyLinkPicker.resize_thickbox();
     } );
 

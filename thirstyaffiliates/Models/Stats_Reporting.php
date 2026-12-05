@@ -27,6 +27,27 @@ class Stats_Reporting implements Model_Interface , Initiable_Interface , Activat
     */
 
     /**
+     * Number of clicks deleted per batch by the stats trimmer.
+     *
+     * @since 3.12.3
+     */
+    const STATS_TRIMMER_BATCH_SIZE = 1000;
+
+    /**
+     * Seconds a single stats trimmer run may work before leaving the rest to a follow-up run.
+     *
+     * @since 3.12.3
+     */
+    const STATS_TRIMMER_TIME_BUDGET = 20;
+
+    /**
+     * Seconds until the follow-up stats trimmer run.
+     *
+     * @since 3.12.3
+     */
+    const STATS_TRIMMER_RETRY_DELAY = 300;
+
+    /**
      * Property that holds the single main instance of Stats_Reporting.
      *
      * @since 3.0.0
@@ -965,25 +986,71 @@ class Stats_Reporting implements Model_Interface , Initiable_Interface , Activat
      * Schedule stats trimmer cron job.
      *
      * @since 3.1.0
+     * @since 3.12.3 Added optional $timestamp param so a follow-up run can be scheduled.
      * @access private
+     *
+     * @param int $timestamp Optional. Unix timestamp to run at. Defaults to the first day of next month.
      */
-    private function schedule_stats_trimmer_cron() {
+    private function schedule_stats_trimmer_cron( $timestamp = 0 ) {
 
-        $zone_str = $this->_helper_functions->get_site_current_timezone();
-        $timezone = new \DateTimeZone( $zone_str );
-        $time     = new \DateTime( 'first day of next month' , $timezone );
+        if ( ! $timestamp ) {
+            $zone_str  = $this->_helper_functions->get_site_current_timezone();
+            $timezone  = new \DateTimeZone( $zone_str );
+            $time      = new \DateTime( 'first day of next month' , $timezone );
+            $timestamp = $time->getTimestamp();
+        }
 
         // clear all scheduled crons so there will always only be one.
         wp_clear_scheduled_hook( Plugin_Constants::CRON_STATS_TRIMMER );
 
         // schedule cron job
-        wp_schedule_single_event( $time->format( 'U' ) , Plugin_Constants::CRON_STATS_TRIMMER );
+        wp_schedule_single_event( $timestamp , Plugin_Constants::CRON_STATS_TRIMMER );
+    }
+
+    /**
+     * Delete clicks and their meta by click ID, in batches.
+     *
+     * Meta rows are deleted first. A batch of clicks is only deleted if its meta delete did not fail.
+     *
+     * @since 3.12.3
+     * @access private
+     *
+     * @global wpdb $wpdb Object that contains a set of functions used to interact with a database.
+     *
+     * @param array $click_ids Click IDs.
+     * @return bool True if everything was deleted, false if a delete failed.
+     */
+    private function delete_click_ids_in_batches( $click_ids ) {
+
+        global $wpdb;
+
+        $clicks_db      = $wpdb->prefix . Plugin_Constants::LINK_CLICK_DB;
+        $clicks_meta_db = $wpdb->prefix . Plugin_Constants::LINK_CLICK_META_DB;
+
+        foreach ( array_chunk( array_map( 'intval' , $click_ids ) , self::STATS_TRIMMER_BATCH_SIZE ) as $batch ) {
+
+            $ids_string = implode( ',' , $batch );
+
+            if ( false === $wpdb->query( "DELETE FROM $clicks_meta_db WHERE click_id IN ( $ids_string )" ) ) { // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+                return false;
+            }
+
+            if ( false === $wpdb->query( "DELETE FROM $clicks_db WHERE id IN ( $ids_string )" ) ) { // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+                return false;
+            }
+        }
+
+        return true;
     }
 
     /**
      * Implement stats trimmer
      *
+     * Works in batches within a time budget. If work remains (or a delete failed), a follow-up run
+     * is already scheduled, so the next month's run is only scheduled once everything is done.
+     *
      * @since 3.1.0
+     * @since 3.12.3 Delete in batches with a time budget, and sweep orphaned click meta.
      * @access public
      *
      * @global wpdb $wpdb Object that contains a set of functions used to interact with a database.
@@ -996,28 +1063,81 @@ class Stats_Reporting implements Model_Interface , Initiable_Interface , Activat
 
         if ( $trim_point > 0 ) {
 
+            // schedule a follow-up first as a safety net, in case this run gets killed midway.
+            $this->schedule_stats_trimmer_cron( time() + self::STATS_TRIMMER_RETRY_DELAY );
+
+            $deadline       = time() + max( 1 , (int) apply_filters( 'ta_stats_trimmer_time_budget' , self::STATS_TRIMMER_TIME_BUDGET ) );
             $clicks_db      = $wpdb->prefix . Plugin_Constants::LINK_CLICK_DB;
             $clicks_meta_db = $wpdb->prefix . Plugin_Constants::LINK_CLICK_META_DB;
+            $finished       = true;
 
-            // get click ids based on set range.
-            $click_ids  = $wpdb->get_col( $wpdb->prepare(
-                // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
-                "SELECT id FROM $clicks_db WHERE date_clicked < DATE_ADD( NOW() , INTERVAL - %d MONTH )",
-                $trim_point
-            ) );
+            // trim old clicks, oldest first.
+            while ( true ) {
 
-            // Proceed on deleting data when $click_ids are present
-            if ( is_array( $click_ids ) && ! empty( $click_ids ) ) {
+                $click_ids = $wpdb->get_col( $wpdb->prepare(
+                    // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+                    "SELECT id FROM $clicks_db WHERE date_clicked < DATE_ADD( NOW() , INTERVAL - %d MONTH ) ORDER BY id ASC LIMIT %d",
+                    $trim_point,
+                    self::STATS_TRIMMER_BATCH_SIZE
+                ) );
 
-                $click_ids_string = implode( ',', $click_ids );
+                if ( ! is_array( $click_ids ) || empty( $click_ids ) )
+                    break;
 
-                // delete click data
-                $wpdb->query( "DELETE FROM $clicks_meta_db WHERE click_id IN ( $click_ids_string )" );// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
-                $wpdb->query( "DELETE FROM $clicks_db WHERE id IN ( $click_ids_string )" ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+                if ( ! $this->delete_click_ids_in_batches( $click_ids ) ) {
+                    $finished = false;
+                    break;
+                }
+
+                if ( count( $click_ids ) < self::STATS_TRIMMER_BATCH_SIZE )
+                    break;
+
+                if ( time() >= $deadline ) {
+                    $finished = false;
+                    break;
+                }
             }
+
+            // sweep click meta whose clicks no longer exist.
+            if ( $finished ) {
+
+                // read the meta max BEFORE the clicks min: a click landing between the reads makes MIN non-NULL, so the safe bound is used.
+                $max_meta_click_id = (int) $wpdb->get_var( "SELECT MAX( click_id ) FROM $clicks_meta_db" ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+                $min_click_id      = $wpdb->get_var( "SELECT MIN( id ) FROM $clicks_db" ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+
+                // when no clicks remain, every meta row is an orphan, so bound the sweep by the highest meta click ID.
+                $sweep_below = null !== $min_click_id ? (int) $min_click_id : $max_meta_click_id + 1;
+
+                while ( $sweep_below > 1 ) {
+
+                    $deleted = $wpdb->query( $wpdb->prepare(
+                        // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+                        "DELETE FROM $clicks_meta_db WHERE click_id < %d ORDER BY click_id ASC LIMIT %d",
+                        $sweep_below,
+                        self::STATS_TRIMMER_BATCH_SIZE
+                    ) );
+
+                    if ( false === $deleted ) {
+                        $finished = false;
+                        break;
+                    }
+
+                    if ( $deleted < self::STATS_TRIMMER_BATCH_SIZE )
+                        break;
+
+                    if ( time() >= $deadline ) {
+                        $finished = false;
+                        break;
+                    }
+                }
+            }
+
+            // not finished: leave the follow-up in place.
+            if ( ! $finished )
+                return;
         }
 
-        // reschedule the cron job
+        // schedule the next monthly run.
         $this->schedule_stats_trimmer_cron();
     }
 
@@ -1044,6 +1164,7 @@ class Stats_Reporting implements Model_Interface , Initiable_Interface , Activat
      * Delete stats data when an affiliate link is deleted permanently.
      *
      * @since 3.0.1
+     * @since 3.12.3 Delete in batches.
      * @access public
      *
      * @global wpdb $wpdb Object that contains a set of functions used to interact with a database.
@@ -1058,7 +1179,6 @@ class Stats_Reporting implements Model_Interface , Initiable_Interface , Activat
             return;
 
         $link_click_db      = $wpdb->prefix . Plugin_Constants::LINK_CLICK_DB;
-        $link_click_meta_db = $wpdb->prefix . Plugin_Constants::LINK_CLICK_META_DB;
         $click_ids          = $wpdb->get_col( $wpdb->prepare(
             // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
             "SELECT id FROM $link_click_db WHERE link_id = %d",
@@ -1068,13 +1188,7 @@ class Stats_Reporting implements Model_Interface , Initiable_Interface , Activat
         if ( ! is_array( $click_ids ) || empty( $click_ids ) )
             return;
 
-        $click_ids_str = implode( ',' , $click_ids );
-
-        // delete click meta records.
-        $wpdb->query( "DELETE FROM $link_click_meta_db WHERE click_id IN ( $click_ids_str )" ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
-
-        // delete click records.
-        $wpdb->query( "DELETE FROM $link_click_db WHERE id IN ( $click_ids_str )" ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+        $this->delete_click_ids_in_batches( $click_ids );
     }
 
     /**

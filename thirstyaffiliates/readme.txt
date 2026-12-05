@@ -5,7 +5,7 @@ Tags: affiliate links, amazon affiliates, link shortner, link tracking, redirect
 Requires at least: 6.0
 Requires PHP: 7.4
 Tested up to: 7.1
-Stable tag: 3.12.2
+Stable tag: 3.12.3
 License: GPLv2 or later
 License URI: http://www.gnu.org/licenses/gpl-2.0.html
 
@@ -180,6 +180,11 @@ If you need to run an affiliate program on your store we recommend you check out
 5. Reports Page
 
 == Changelog ==
+= 3.12.3 =
+* Fix: Quick Add and other editor popups now work on WordPress 7.1 edit screens
+* Fix: Stats trimmer now deletes in batches and cleans up leftover click data on large sites
+* Fix: Tooltip script now loads jQuery first
+
 = 3.12.2 =
 * Security: Hardened how affiliate link tags are handled in comments.
 

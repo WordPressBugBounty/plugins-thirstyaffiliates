@@ -1,7 +1,15 @@
 ( function( tinymce ) {
 
+    // Get ta_editor_var from this window, or from the parent window (page builders).
+    // The parent check is wrapped in try/catch because a cross-origin parent
+    // (e.g. WordPress Playground) throws a SecurityError on access.
+    var ta_editor_var = window.ta_editor_var;
+    if ( typeof ta_editor_var != 'object' ) {
+        try { ta_editor_var = parent.ta_editor_var; } catch ( e ) {}
+    }
+
     // don't run the file if global variable is not defined.
-    if( typeof parent.ta_editor_var != 'object' )
+    if( typeof ta_editor_var != 'object' )
         return;
 
     // add thirstyaffiliates to the tinymce plugin manager.
@@ -19,7 +27,7 @@
             renderHtml: function() {
                 return (
                     '<div id="' + this._id + '" class="wp-thirstylink-input">' +
-                        '<input type="text" value="" placeholder="' + parent.ta_editor_var.simple_search_placeholder + '" data-aff-content="" data-aff-title="" data-aff-class="" data-aff-rel="" data-aff-target="" data-aff-link-insertion-type="" data-aff-link-id="" />' +
+                        '<input type="text" value="" placeholder="' + ta_editor_var.simple_search_placeholder + '" data-aff-content="" data-aff-title="" data-aff-class="" data-aff-rel="" data-aff-target="" data-aff-link-insertion-type="" data-aff-link-id="" />' +
                         '<ul class="affiliate-link-list" style="display: none;"></ul>' +
                     '</div>'
                 );
@@ -165,7 +173,7 @@
 
             } else {
 
-                var style = parent.ta_editor_var.insertion_type === "shortcode" ? 'box-shadow: none; border: 1px solid #999; text-decoration: none; color: inherit;' : '';
+                var style = ta_editor_var.insertion_type === "shortcode" ? 'box-shadow: none; border: 1px solid #999; text-decoration: none; color: inherit;' : '';
 
                 removePlaceholders();
                 editor.execCommand( 'mceInsertLink', false, {
@@ -296,7 +304,7 @@
             if ( ! ThirstyLinkPicker.isGutenberg )
                 editor.execCommand( "Unlink" , false , false );
 
-            tb_show( 'Add Affiliate Link' , window.ajaxurl + '?action=ta_advanced_add_affiliate_link&post_id=' + post_id + '&height=640&width=640&TB_iframe=false' );
+            tb_show( 'Add Affiliate Link' , window.ajaxurl + '?action=ta_advanced_add_affiliate_link' + ThirstyLinkPicker.isolation_query() + '&post_id=' + post_id + '&height=640&width=640&TB_iframe=false' );
             ThirstyLinkPicker.resize_thickbox();
 
             inputInstance.reset();
@@ -318,7 +326,7 @@
 
             ThirstyLinkPicker.editor = editor;
 
-            tb_show( 'Quick Add Affiliate Link' , window.ajaxurl + '?action=ta_quick_add_affiliate_link_thickbox&post_id=' + post_id + '&height=500&width=500&selection=' + selection + '&TB_iframe=false' );
+            tb_show( 'Quick Add Affiliate Link' , window.ajaxurl + '?action=ta_quick_add_affiliate_link_thickbox' + ThirstyLinkPicker.isolation_query() + '&post_id=' + post_id + '&height=500&width=500&selection=' + encodeURIComponent( selection ).replace( /TB_/g , 'TB%5F' ) + '&TB_iframe=false' );
             ThirstyLinkPicker.resize_thickbox();
         } );
 
@@ -588,7 +596,7 @@
                 data : window.decodeURIComponent( editor.$( shortcodeNode ).attr( 'data-shortcode' ) )
             };
 
-            tb_show( 'Edit Affiliate Link Shortcode' , window.ajaxurl + '?action=ta_edit_affiliate_link_shortcode&post_id=' + post_id + '&height=640&width=640&TB_iframe=false' );
+            tb_show( 'Edit Affiliate Link Shortcode' , window.ajaxurl + '?action=ta_edit_affiliate_link_shortcode' + ThirstyLinkPicker.isolation_query() + '&post_id=' + post_id + '&height=640&width=640&TB_iframe=false' );
             ThirstyLinkPicker.resize_thickbox();
 
         } );
