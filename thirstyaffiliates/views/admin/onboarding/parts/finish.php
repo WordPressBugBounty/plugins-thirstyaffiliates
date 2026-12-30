@@ -1,29 +1,26 @@
 <?php 
 use ThirstyAffiliates\Helpers\Onboarding_Helper;
+use ThirstyAffiliates\Helpers\Pro_License_Helper;
 
 if ( ! defined( 'ABSPATH' ) ) {die( 'You are not allowed to call this page directly.' );} ?>
 
 <?php
-$is_update_model = false;
-if ( function_exists('ThirstyAffiliates_Pro') && method_exists(ThirstyAffiliates_Pro(), 'get_model') ) {
-  $update = ThirstyAffiliates_Pro()->get_model('Update');
-  if ( is_object($update) && method_exists($update, 'manually_queue_update') ) {
-    $is_update_model = true;
-    $update->manually_queue_update();
-  }
+$upgraded_edition                = isset($data['edition']) ? sanitize_text_field($data['edition']) : '';
+$license_param                   = isset($data['license']) ? sanitize_text_field($data['license']) : '';
+
+// The user comes back from the checkout with an edition, so the cached license details can be out of date.
+if(!empty($upgraded_edition)) {
+  Pro_License_Helper::refresh_activation();
 }
 
-$license                         = get_site_transient('tap_license_info');
+$license                         = Pro_License_Helper::get_license_info();
 $current_license                 = $license && isset($license['product_slug']) ? $license['product_slug'] : '';
 $features_list                   = Onboarding_Helper::features_list();
 $features_data                   = Onboarding_Helper::get_selected_features_data();
 $addons_not_installed            = isset( $features_data['addons_not_installed'] ) ? $features_data['addons_not_installed'] : array();
 $addons_installed                = isset( $features_data['addons_installed'] ) ? $features_data['addons_installed'] : array();
 $addons_upgrade_failed           = isset( $features_data['addons_upgrade_failed'] ) ? $features_data['addons_upgrade_failed'] : array();
-$upgraded_edition                = isset($data['edition']) ? sanitize_text_field($data['edition']) : '';
-$license_param                   = isset($data['license']) ? sanitize_text_field($data['license']) : '';
 $features_not_enabled            = isset($features_data['features_not_enabled']) ? $features_data['features_not_enabled'] : array();
-$upgrading_from_lite             = false;
 
 $upgrade_type = Onboarding_Helper::is_upgrade_required(
   array(
@@ -33,17 +30,22 @@ $upgrade_type = Onboarding_Helper::is_upgrade_required(
   )
 );
 
-// If there's no license currently stored, then look at the license passed back from the checkout process.
+// If there's no license currently stored, then activate the license passed back from the checkout process.
 // This will ensure that we're picking up users upgrading from the Lite version to a Pro version.
-if($is_update_model && !$current_license && !empty($upgraded_edition) && !empty($license_param)) {
-  if ( method_exists(ThirstyAffiliates_Pro(), 'get_model') ) {
-    $update = ThirstyAffiliates_Pro()->get_model('Update');
-    if ( is_object($update) && method_exists($update, 'activate_license') ) {
-      $update->activate_license($license_param);
-      $license = get_site_transient('ta_license_info');
-      $current_license = $license && isset($license['product_slug']) ? $license['product_slug'] : '';
-      $upgrading_from_lite = true;
-    }
+// The edition of the license is installed after this, in its own request.
+if(!$current_license && !empty($upgraded_edition) && !empty($license_param) && Pro_License_Helper::is_available()) {
+  $activation = Pro_License_Helper::activate($license_param, false);
+
+  if(is_wp_error($activation)) {
+    // Tell the user why the license of the checkout is not active, the setup goes on without it.
+    ?>
+    <div class="notice notice-error inline">
+      <p><?php echo esc_html($activation->get_error_message()); ?></p>
+    </div>
+    <?php
+  } else {
+    $license = Pro_License_Helper::get_license_info();
+    $current_license = $license && isset($license['product_slug']) ? $license['product_slug'] : '';
   }
 }
 
@@ -119,11 +121,9 @@ elseif ($upgrade_type !== false) {
   else :
     echo '<input type="hidden" id="ta_wizard_finalize_setup" value="1" />';
 
-    if( Onboarding_Helper::is_pro_active() ) {
-      $editions = ThirstyAffiliates_Pro()->helpers['Helper_Functions']->is_incorrect_edition_installed();
-      if ( $editions || $upgrading_from_lite ) {
-        echo '<input type="hidden" id="ta_wizard_install_correct_edition" value="1" />';
-      }
+    // Only ask for the edition install when this user is allowed to run it, or the setup would stop on its error.
+    if ( Pro_License_Helper::current_user_can_manage() && current_user_can( 'update_plugins' ) && Pro_License_Helper::is_incorrect_edition_installed() ) {
+      echo '<input type="hidden" id="ta_wizard_install_correct_edition" value="1" />';
     }
     ?>
     <h2 class="ta-wizard-step-title"><?php esc_html_e( 'Finishing setup', 'thirstyaffiliates' ); ?></h2>

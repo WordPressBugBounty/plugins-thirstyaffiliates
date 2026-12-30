@@ -51,6 +51,7 @@
           ********-****-****-****-<?php echo esc_html( substr( $li['license_key']['license'], - 12 ) ); ?>
         </div>
       </div>
+      <?php if(isset($li['max_activations']) && (int) $li['max_activations'] > 0): ?>
       <div>
         <div class="ta-wizard-license-label">
           <?php esc_html_e('Activations', 'thirstyaffiliates'); ?>
@@ -60,18 +61,22 @@
             printf(
               // translators: %1$d: activation count, %2$d: max activations
               esc_html__('%1$d of %2$d sites have been activated with this license key', 'thirstyaffiliates'),
-              esc_html($li['activation_count']),
-              esc_html(ucwords($li['max_activations']))
+              (int) $li['activation_count'],
+              (int) $li['max_activations']
             );
           ?>
         </div>
       </div>
+      <?php endif; ?>
     </div>
     <div class="ta-wizard-license-manage">
       <a href="https://thirstyaffiliates.com/account/" target="_blank"><?php esc_html_e('Manage activations', 'thirstyaffiliates'); ?></a>
     </div>
+    <?php // An old Pro can't deactivate the license from here, so the button is left out. ?>
+    <?php if(!\ThirstyAffiliates\Helpers\Pro_License_Helper::is_old_pro()): ?>
     <div class="ta-wizard-license-deactivate">
       <button type="button" id="ta-deactivate-license-key" class="ta-wizard-button-secondary"><?php esc_html_e('Deactivate License', 'thirstyaffiliates'); ?></button>
     </div>
+    <?php endif; ?>
   </div>
 </div>

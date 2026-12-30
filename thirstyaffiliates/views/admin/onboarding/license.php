@@ -3,28 +3,10 @@
 <?php 
 use ThirstyAffiliates\Helpers\Onboarding_Helper;
 use ThirstyAffiliates\Helpers\Authenticator_Helper;
+use ThirstyAffiliates\Helpers\Pro_License_Helper;
 
-$li = '';
-if(Onboarding_Helper::is_pro_active()){
-  $helper_functions =  ThirstyAffiliates_Pro()->helpers[ 'Helper_Functions' ];
-
-  $license_activated = $helper_functions->get_option( \ThirstyAffiliates_Pro\Helpers\Plugin_Constants::OPTION_LICENSE_ACTIVATED );
-  $license_key = $helper_functions->get_option( \ThirstyAffiliates_Pro\Helpers\Plugin_Constants::OPTION_LICENSE_KEY );
-  $is_legacy_license_key = $helper_functions->is_legacy_license_key($license_key);
-  $site_domain = $helper_functions->get_site_domain();
-
-  if ( ! empty( $license_key ) && ! $is_legacy_license_key ) {
-      $li = get_site_transient( 'tap_license_info' );
-  }
-
-  if ( empty( $li ) && method_exists(ThirstyAffiliates_Pro(), 'get_model') ) {
-    $update = ThirstyAffiliates_Pro()->get_model('Update');
-    if ( is_object($update) && method_exists($update, 'manually_queue_update') ) {
-      $update->manually_queue_update();
-      $li = get_site_transient( 'tap_license_info' );
-    }
-  }
-}
+// The license can only be managed here when Pro is active.
+$li = Onboarding_Helper::is_pro_active() ? Pro_License_Helper::get_license_info() : false;
 
 if(!empty($li)): 
 ?>

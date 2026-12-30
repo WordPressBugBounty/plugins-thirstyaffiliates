@@ -1,6 +1,9 @@
 <?php if(!defined('ABSPATH')) {die('You are not allowed to call this page directly.');} ?>
 
-<?php $li = get_site_transient('tap_license_info'); ?>
+<?php
+// The same rule as the license step: the license is only shown when Pro is active.
+$li = \ThirstyAffiliates\Helpers\Onboarding_Helper::is_pro_active() ? \ThirstyAffiliates\Helpers\Pro_License_Helper::get_license_info() : false;
+?>
 
 <?php if(!$li): ?>
   <div id="ta-wizard-license-nav-skip">

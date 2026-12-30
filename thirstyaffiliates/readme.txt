@@ -3,9 +3,9 @@ Contributors: supercleanse, cartpauj
 Donate link: https://thirstyaffiliates.com
 Tags: affiliate links, amazon affiliates, link shortner, link tracking, redirects
 Requires at least: 6.0
-Requires PHP: 7.4
+Requires PHP: 8.1
 Tested up to: 7.1
-Stable tag: 3.12.3
+Stable tag: 3.12.4
 License: GPLv2 or later
 License URI: http://www.gnu.org/licenses/gpl-2.0.html
 
@@ -180,6 +180,12 @@ If you need to run an affiliate program on your store we recommend you check out
 5. Reports Page
 
 == Changelog ==
+= 3.12.4 =
+* Security: Settings import now rejects unsafe data. Thanks to Aaron - WellKnown (wellknown.info) for responsibly reporting this.
+* Fix: Payments inbox script no longer loads on other admin screens
+* Change: License and add-on pages now work with the new licensing in ThirstyAffiliates Pro 1.10.1
+* Change: ThirstyAffiliates now requires PHP 8.1 or newer
+
 = 3.12.3 =
 * Fix: Quick Add and other editor popups now work on WordPress 7.1 edit screens
 * Fix: Stats trimmer now deletes in batches and cleans up leftover click data on large sites

@@ -19,6 +19,7 @@ use ThirstyAffiliates\GroundLevel\Container\Contracts\StaticContainerAwareness;
 use ThirstyAffiliates\GroundLevel\InProductNotifications\Service as IPNService;
 use ThirstyAffiliates\GroundLevel\Mothership\Service as MoshService;
 use ThirstyAffiliates\GroundLevel\Support\Models\Hook;
+use ThirstyAffiliates\GroundLevel\Support\Str;
 
 /**
  * Model that houses the logic of GrdLvl
@@ -181,6 +182,27 @@ class GrdLvl implements Model_Interface, Initiable_Interface, StaticContainerAwa
         },
         true
     );
+
+    add_action('admin_print_footer_scripts', [__CLASS__, 'maybe_dequeue_ipn_script'], 5);
+  }
+
+  /**
+   * Dequeues the IPN inbox script on admin pages where the inbox isn't rendered.
+   *
+   * The bundled GroundLevel IPN package enqueues its script on every admin page,
+   * but the inbox only renders on ThirstyAffiliates pages. When another plugin
+   * (e.g. MemberPress) renders its own IPN inbox, our copy of the script also
+   * boots that inbox, and the second attachShadow() call throws. Newer
+   * GroundLevel versions do this same check in View::maybeDequeueScript().
+   */
+  public static function maybe_dequeue_ipn_script(): void
+  {
+    if (did_action(self::$container->get(IPNService::RENDER_HOOK))) {
+      return;
+    }
+
+    $handle = Str::toKebabCase(self::$container->get(IPNService::class)->prefixId('inbox'));
+    wp_dequeue_script($handle);
   }
 
   /**

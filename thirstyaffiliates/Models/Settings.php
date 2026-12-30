@@ -1892,7 +1892,10 @@ class Settings implements Model_Interface , Activatable_Interface , Initiable_In
 
         if ( ! defined( 'DOING_AJAX' ) || ! DOING_AJAX )
             $response = array( 'status' => 'fail' , 'error_msg' => __( 'Invalid AJAX call' , 'thirstyaffiliates' ) );
-        elseif ( ! $this->_helper_functions->current_user_authorized() )
+        // current_user_authorized() checks roles (filterable via ucfw_admin_roles).
+        // manage_options is required too, so a filtered-in role without it
+        // cannot import settings.
+        elseif ( ! $this->_helper_functions->current_user_authorized() || ! current_user_can( 'manage_options' ) )
             $response = array( 'status' => 'fail' , 'error_msg' => __( 'You do not have permission to do this' , 'thirstyaffiliates' ) );
         elseif ( ! check_ajax_referer( 'ta_import_settings', false, false ) )
             $response = array( 'status' => 'fail' , 'error_msg' => __( 'Security Check Failed' , 'thirstyaffiliates' ) );
@@ -1900,7 +1903,7 @@ class Settings implements Model_Interface , Activatable_Interface , Initiable_In
             $response = array( 'status' => 'fail' , 'error_msg' => __( 'Required parameter not passed' , 'thirstyaffiliates' ) );
         else {
 
-            $result = $this->import_settings( filter_var( $_POST[ 'ta_settings_string' ] , FILTER_SANITIZE_STRING ) ); // phpcs:ignore WordPress.Security
+            $result = $this->import_settings( sanitize_text_field( wp_unslash( $_POST[ 'ta_settings_string' ] ) ) );
 
             if ( is_wp_error( $result ) )
                 $response = array( 'status' => 'fail' , 'error_msg' => $result->get_error_message() );
@@ -1916,7 +1919,57 @@ class Settings implements Model_Interface , Activatable_Interface , Initiable_In
     }
 
     /**
+     * Check that a value only holds scalars, nulls or nested arrays of them.
+     *
+     * Accepts only scalars, nulls and nested arrays. Serialized strings are decoded (without objects) and their
+     * contents checked too, since TA reads options back with maybe_unserialize(). Malformed serialized strings
+     * are refused, as a failed decode can still build objects on read. The depth cap (10) bounds recursion and
+     * stops self-referencing arrays.
+     *
+     * @since 3.12.4
+     * @access private
+     *
+     * @param mixed $value Value to check.
+     * @param int   $depth Current nesting depth.
+     * @return bool
+     */
+    private function _is_plain_settings_value( $value, $depth = 0 ) {
+
+        // Settings are read back with maybe_unserialize( get_option() ), so a serialized
+        // string is decoded again later: check what it holds.
+        if ( is_string( $value ) && is_serialized( $value ) ) {
+
+            if ( $depth >= 10 )
+                return false;
+
+            $decoded = @unserialize( trim( $value ), array( 'allowed_classes' => false ) );
+
+            // A failed decode can still build objects when read back unrestricted, so refuse it.
+            if ( false === $decoded && 'b:0;' !== trim( $value ) )
+                return false;
+
+            return $this->_is_plain_settings_value( $decoded, $depth + 1 );
+        }
+
+        if ( ! is_array( $value ) )
+            return is_scalar( $value ) || is_null( $value );
+
+        if ( $depth >= 10 )
+            return false;
+
+        foreach ( $value as $item ) {
+            if ( ! $this->_is_plain_settings_value( $item, $depth + 1 ) )
+                return false;
+        }
+
+        return true;
+
+    }
+
+    /**
      * Import settings from external global settings string.
+     *
+     * Callers must check manage_options first (ajax_import_settings() does).
      *
      * @since 3.0.0
      * @access public
@@ -1926,9 +1979,10 @@ class Settings implements Model_Interface , Activatable_Interface , Initiable_In
      */
     public function import_settings( $global_settings_string ) {
 
-        $settings_arr = @unserialize( base64_decode( $global_settings_string ) );
+        // Never instantiate objects from an imported string, and refuse any that would be stored as one.
+        $settings_arr = @unserialize( base64_decode( $global_settings_string ), array( 'allowed_classes' => false ) );
 
-        if ( !is_array( $settings_arr ) )
+        if ( ! is_array( $settings_arr ) || ! $this->_is_plain_settings_value( $settings_arr ) )
             return new \WP_Error( 'ta_invalid_global_settings_string' , __( 'Invalid global settings string' , 'thirstyaffiliates' ) , array( 'global_settings_string' => $global_settings_string ) );
         else {
 

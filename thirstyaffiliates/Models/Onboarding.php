@@ -11,6 +11,8 @@ use ThirstyAffiliates\Interfaces\Initiable_Interface;
 use ThirstyAffiliates\Helpers\Plugin_Constants;
 use ThirstyAffiliates\Helpers\Helper_Functions;
 use ThirstyAffiliates\Helpers\Onboarding_Helper;
+use ThirstyAffiliates\Helpers\Pro_Install_Helper;
+use ThirstyAffiliates\Helpers\Pro_License_Helper;
 use ThirstyAffiliates\Helpers\Addon_Install_Skin;
 
 use ThirstyAffiliates_Pro\Models\CSV_Importer\CSV_Importer;
@@ -144,6 +146,10 @@ class Onboarding implements Model_Interface , Activatable_Interface , Initiable_
     add_action( 'wp_ajax_ta_onboarding_install_correct_edition' , array( $this , 'install_correct_edition' ) );
     add_action( 'wp_ajax_ta_onboarding_install_addons' , array( $this , 'install_addons' ) );
     add_action( 'wp_ajax_ta_onboarding_finish' , array( $this , 'finish' ) );
+    add_action( 'wp_ajax_ta_onboarding_deactivate_license' , array( $this , 'deactivate_license' ) );
+    add_action( 'thirstyaffiliates-pro_license_activated' , array( $this , 'license_activated' ) );
+    add_action( 'thirstyaffiliates-pro_license_deactivated' , array( $this , 'license_deactivated' ) );
+    // An old Pro only fires these. The new Pro fires both pairs, the callbacks can run twice.
     add_action( 'tap_license_activated' , array( $this , 'license_activated' ) );
     add_action( 'tap_license_deactivated' , array( $this , 'license_deactivated' ) );
     add_filter( 'monsterinsights_shareasale_id' , array( $this , 'monsterinsights_shareasale_id' ) );
@@ -281,12 +287,12 @@ class Onboarding implements Model_Interface , Activatable_Interface , Initiable_
     // Loop over each add-on then attempt to install and activate them.
     if(!empty($addons)) {
 
-      $license_addons = array();
-      if( function_exists('ThirstyAffiliates_Pro') && method_exists(ThirstyAffiliates_Pro(), 'get_model') ) {
-        $update = ThirstyAffiliates_Pro()->get_model('Update');
-        if( is_object($update) && method_exists($update, 'addons') ) {
-          $license_addons = $update->addons(true, true, true);
-        }
+      // MonsterInsights is not an add-on of the license, so the list is not needed for it alone.
+      $license_addons = array_diff($addons, array('monsterinsights')) ? Pro_License_Helper::get_addons() : array();
+
+      // The add-ons could not be loaded. Stop before anything is saved, so the user can try again.
+      if(is_wp_error($license_addons)) {
+        wp_send_json_error($license_addons->get_error_message());
       }
 
       // lets try to install and activate add-on.
@@ -323,33 +329,41 @@ class Onboarding implements Model_Interface , Activatable_Interface , Initiable_
     }
   }
 
+  /**
+   * Install and activate an add-on.
+   *
+   * @param object[] $license_addons The add-ons of the license, see Pro_License_Helper::get_addons().
+   * @param string   $addon_slug     The slug of the add-on.
+   * @return int|bool 1 or true on success, 0 or false on failure, -1 if the license can't download the add-on.
+   */
   public function maybe_install_activate_addons($license_addons,$addon_slug) {
     $return_value = -1;
 
-    if( is_object($license_addons) && isset($license_addons->$addon_slug)) {
-      $addon_info = $license_addons->$addon_slug;
+    if( is_array($license_addons) && isset($license_addons[$addon_slug]) && !empty($license_addons[$addon_slug]->main_file) ) {
+      $addon_info = $license_addons[$addon_slug];
+      $main_file = $addon_info->main_file;
 
-      $plugin_url = $addon_info->url;
-
-      $installed = isset($addon_info->extra_info->directory) && is_dir(WP_PLUGIN_DIR . '/' . $addon_info->extra_info->directory);
-      $active = isset($addon_info->extra_info->main_file) && is_plugin_active($addon_info->extra_info->main_file);
+      $installed = file_exists(WP_PLUGIN_DIR . '/' . $main_file);
+      $active = is_plugin_active($main_file);
 
       if($installed && $active) { // already installed and active.
         return 1;
       }
       elseif($installed && !$active) { // already installed and inactive.
-
-        if(isset($addon_info->extra_info->main_file)) {
-          $this->maybe_install_dependent_plugin($addon_slug);
-          $result = activate_plugins(wp_unslash($addon_info->extra_info->main_file));
-          return (int) is_wp_error($result);
-        }
-        else {
-          return 0;
-        }
+        $this->maybe_install_dependent_plugin($addon_slug);
+        $result = activate_plugins(wp_unslash($main_file));
+        return is_wp_error($result) ? 0 : 1;
       }
       else {
-        return (int) $this->download_and_activate_addon($addon_info, $plugin_url, $addon_slug);
+        // The add-on has a download URL only if the license includes it.
+        $plugin_url = isset($addon_info->version->url) ? (string) $addon_info->version->url : '';
+
+        // Only download from the license server.
+        if($plugin_url !== '' && !Pro_Install_Helper::is_allowed_download_url($plugin_url)) {
+          return 0;
+        }
+
+        return (int) $this->download_and_activate_addon($plugin_url, $addon_slug);
       }
     }
 
@@ -652,69 +666,62 @@ class Onboarding implements Model_Interface , Activatable_Interface , Initiable_
     wp_send_json_success(array('html' => Onboarding_Helper::get_completed_step_urls_html()));
   }
 
+  /**
+   * Mark the license step as completed when the license is activated in the onboarding.
+   *
+   * Pro installs the edition of the license during the activation.
+   */
   public function license_activated() {
 
-    if(!isset($_GET['page']) || !isset($_GET['step'])) {
+    if(!isset($_GET['page']) || !isset($_GET['step']) || $_GET['page'] !== 'thirstyaffiliates_onboarding') {
       return;
     }
 
     Onboarding_Helper::maybe_set_steps_completed(1);
-
-    if((string) $_GET['page'] === 'thirstyaffiliates_onboarding' && (int) $_GET['step'] === 1) {
-      // to rebuild the tap_license_info transient.
-
-      if ( function_exists('ThirstyAffiliates_Pro') && method_exists(ThirstyAffiliates_Pro(), 'get_model') ) {
-        $tap_update = ThirstyAffiliates_Pro()->get_model('Update');
-        if ( is_object($tap_update) && method_exists($tap_update, 'manually_queue_update') ) {
-          $tap_update->manually_queue_update();
-        } else {
-          return;
-        }
-
-        $li = get_site_transient('tap_license_info');
-
-        $editions = ThirstyAffiliates_Pro()->helpers['Helper_Functions']->is_incorrect_edition_installed();
-
-        if(is_array($editions) && $editions['license']['index'] > $editions['installed']['index'] ||
-          $tap_update->is_activated() && !file_exists( WP_PLUGIN_DIR . '/thirstyaffiliates-pro/thirstyaffiliates-pro.php' ) && !empty($li) && is_array($li) && !empty($li['url']) && ThirstyAffiliates_Pro()->helpers['Helper_Functions']->is_url($li['url'])) {
-          $result = ThirstyAffiliates_Pro()->helpers['Helper_Functions']->install_plugin_silently($li['url'], array('overwrite_package' => true));
-          if($result === true) {
-            do_action('tap_plugin_edition_changed');
-          }
-        }
-      }
-    }
   }
 
   public function license_deactivated() {
     Onboarding_Helper::set_steps_completed(0);
   }
 
+  /**
+   * Deactivate the license with the "Deactivate License" button of the license step.
+   */
+  public function deactivate_license() {
+    $this->validate_request('ta_onboarding_deactivate_license');
+
+    $result = Pro_License_Helper::deactivate();
+
+    if(is_wp_error($result)) {
+      wp_send_json_error($result->get_error_message());
+    }
+
+    wp_send_json_success();
+  }
+
+  /**
+   * Install the edition of the license when a lower edition is installed.
+   */
   public function install_correct_edition() {
     $this->validate_request('ta_onboarding_install_correct_edition');
 
-    if( ! function_exists('ThirstyAffiliates_Pro') ) {
+    if( ! Pro_License_Helper::is_available() ) {
       wp_send_json_error(__('Invalid request.', 'thirstyaffiliates'));
     }
 
-    $li = get_site_transient('tap_license_info');
+    $result = Pro_License_Helper::install_correct_edition();
 
-    if(!empty($li) && is_array($li) && !empty($li['url']) && ThirstyAffiliates_Pro()->helpers['Helper_Functions']->is_url($li['url'])) {
-      $result = ThirstyAffiliates_Pro()->helpers['Helper_Functions']->install_plugin_silently($li['url'], array('overwrite_package' => true));
-
-      if($result instanceof \WP_Error) {
-        wp_send_json_error($result->get_error_message());
-      }
-      elseif($result === true) {
-        do_action('tap_plugin_edition_changed');
-        wp_send_json_success(__('The correct edition of ThirstyAffiliates has been installed successfully.', 'thirstyaffiliates'));
-      }
-      else {
-        wp_send_json_error(__('Failed to install the correct edition of ThirstyAffiliates, please download it from ThirstyAffiliates.com and install it manually.', 'thirstyaffiliates'));
-      }
+    if(is_wp_error($result)) {
+      wp_send_json_error($result->get_error_message());
     }
 
-    wp_send_json_error(__('License data not found', 'thirstyaffiliates'));
+    if($result === false) {
+      wp_send_json_success(__('The correct edition of ThirstyAffiliates is already installed.', 'thirstyaffiliates'));
+    }
+
+    do_action('tap_plugin_edition_changed');
+
+    wp_send_json_success(__('The correct edition of ThirstyAffiliates has been installed successfully.', 'thirstyaffiliates'));
   }
 
   public function monsterinsights_shareasale_id($id) {
@@ -733,9 +740,9 @@ class Onboarding implements Model_Interface , Activatable_Interface , Initiable_
     wp_send_json_success();
   }
 
-  private function download_and_activate_addon($addon_info,$plugin_url, $addon_slug = '') {
+  private function download_and_activate_addon($plugin_url, $addon_slug = '') {
 
-    if(!$addon_info->installable){
+    if($plugin_url === ''){
       return -1; // upgrade required.
     }
 
@@ -819,19 +826,19 @@ class Onboarding implements Model_Interface , Activatable_Interface , Initiable_
     if(!empty($features_data['addons_not_installed'])) {
       if(in_array($data['addon_slug'], $features_data['addons_not_installed'], true)) {
 
-        $license_addons = array();
-        if( function_exists('ThirstyAffiliates_Pro') && method_exists(ThirstyAffiliates_Pro(), 'get_model') ) {
-          $update = ThirstyAffiliates_Pro()->get_model('Update');
-          if( is_object($update) && method_exists($update, 'addons') ) {
-            $license_addons = $update->addons(true, true, true);
-          }
-        }
+        $license_addons = Pro_License_Helper::get_addons();
 
         // lets try to install and activate add-on.
         foreach ($features_data['addons_not_installed'] as $i => $addon_slug) {
           if($addon_slug == $data['addon_slug']) {
-            $response = $this->maybe_install_activate_addons($license_addons, $addon_slug);
             $next_addon = isset($features_data['addons_not_installed'][$i + 1]) ? $features_data['addons_not_installed'][$i + 1] : '';
+
+            // The add-ons could not be loaded. Report it, but don't save the add-on as failed.
+            if(is_wp_error($license_addons)) {
+              wp_send_json_success(array('addon_slug' => $addon_slug, 'message' => esc_html($license_addons->get_error_message()), 'status' => 0, 'next_addon' => $next_addon));
+            }
+
+            $response = $this->maybe_install_activate_addons($license_addons, $addon_slug);
 
             if(1 === (int) $response) {
               $features_data['addons_installed'][] = $addon_slug;

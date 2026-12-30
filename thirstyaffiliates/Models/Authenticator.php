@@ -11,6 +11,8 @@ use ThirstyAffiliates\Interfaces\Initiable_Interface;
 use ThirstyAffiliates\Helpers\Plugin_Constants;
 use ThirstyAffiliates\Helpers\Helper_Functions;
 use ThirstyAffiliates\Helpers\Onboarding_Helper;
+use ThirstyAffiliates\Helpers\Pro_Install_Helper;
+use ThirstyAffiliates\Helpers\Pro_License_Helper;
 use ThirstyAffiliates\Helpers\Authenticator_Helper;
 use ThirstyAffiliates\Helpers\Stripe_Connect_Helper;
 
@@ -117,6 +119,8 @@ class Authenticator implements Model_Interface , Activatable_Interface , Initiab
    */
   public function initialize() {
     add_action( 'admin_init', array($this, 'process_connect' ) );
+    add_action( 'admin_init', array($this, 'process_pending_license' ) );
+    add_action( 'deactivate_thirstyaffiliates-pro/thirstyaffiliates-pro.php', array( '\ThirstyAffiliates\Helpers\Pro_License_Helper', 'save_license_info_on_pro_deactivation' ) );
     add_action( 'admin_init', array($this, 'process_disconnect' ) );
     add_action( 'admin_init', array( $this, 'delete_connection_data' ) );
   }
@@ -254,32 +258,21 @@ class Authenticator implements Model_Interface , Activatable_Interface , Initiab
     $license_key = isset($_GET['license_key']) ? sanitize_text_field(wp_unslash($_GET['license_key'])) : '';
 
     if(!empty($license_key)) {
-      try {
+      if(Onboarding_Helper::is_pro_active()) {
+        // Pro activates the license with the Mothership API and installs the edition of the license.
+        $result = Pro_License_Helper::activate($license_key);
+      } else {
+        // Pro is missing, so install it first. Its license code is not ready in this request,
+        // so the license is activated after the redirect, see process_pending_license().
+        $result = Pro_Install_Helper::install($license_key);
 
-        $args = array(
-          'domain' => urlencode($this->_helper_functions->site_domain())
-        );
-
-        $act = $this->send_mothership_request("/license_keys/activate/{$license_key}", $args, 'post');
-        $license = $this->send_mothership_request( "/versions/info/{$license_key}", $args );
-
-        $this->maybe_install_pro_plugin( $license );
-
-        if( function_exists('ThirstyAffiliates_Pro') && method_exists(ThirstyAffiliates_Pro(), 'get_model') ) {
-          $update = ThirstyAffiliates_Pro()->get_model('Update');
-          if( is_object($update) && method_exists($update, 'activate_license') ) {
-            $update->activate_license($license_key);
-          } else {
-            set_site_transient( 'tap_license_info', $license, 24 * HOUR_IN_SECONDS );
-            do_action( 'tap_license_activated', $act );
-          }
-        } else {
-          set_site_transient( 'tap_license_info', $license, 24 * HOUR_IN_SECONDS );
-          do_action( 'tap_license_activated', $act );
+        if(!is_wp_error($result)) {
+          $redirect_url = add_query_arg(Pro_Install_Helper::set_pending_license($license_key), $redirect_url);
         }
+      }
 
-      } catch (\Exception $e) {
-        $redirect_url = add_query_arg('license_error', urlencode($e->getMessage()), $redirect_url);
+      if(is_wp_error($result)) {
+        $redirect_url = add_query_arg('license_error', urlencode($result->get_error_message()), $redirect_url);
       }
     }
 
@@ -287,73 +280,48 @@ class Authenticator implements Model_Interface , Activatable_Interface , Initiab
     exit;
   }
 
-  private function maybe_install_pro_plugin($license_info) {
+  /**
+   * Activate the license key that was connected before Pro was installed.
+   *
+   * process_connect() installs Pro and redirects here, so that Pro is loaded and can activate the license.
+   *
+   * @access public
+   * @return void
+   */
+  public function process_pending_license() {
 
-    if( ! is_array( $license_info ) || ! isset( $license_info['url'] ) || empty( $license_info['url'] ) )  {
-      return false;
+    if(!isset($_GET['ta-activate-license']) || $_GET['ta-activate-license'] !== 'true') {
+      return;
     }
 
-    $plugin = $license_info['url'];
-    $main_file = 'thirstyaffiliates-pro/thirstyaffiliates-pro.php';
-
-    $installed = file_exists(WP_PLUGIN_DIR . '/' . $main_file);
-    $active = is_plugin_active($main_file);
-
-    if($installed && $active) {
-      return 1;
+    if(!isset($_GET['nonce']) || !wp_verify_nonce($_GET['nonce'], 'ta-activate-license')) {
+      return;
     }
 
-    // If TA Pro is installed but not active, let's activate.
-    if($installed && !$active) {
-      $result = activate_plugins(wp_unslash($main_file));
+    if(! $this->_helper_functions->is_admin() ) {
+      return;
+    }
+
+    $license_key = Pro_Install_Helper::take_pending_license();
+
+    $redirect_url = remove_query_arg(array(
+      'ta-activate-license',
+      'nonce'
+    ));
+
+    if($license_key !== '') {
+      $result = Pro_License_Helper::activate($license_key);
     } else {
-      $result = (int) Onboarding_Helper::download_and_activate_plugin($plugin);
+      // The saved key is gone, for example because it expired.
+      $result = new \WP_Error('ta_pending_license_missing', __('ThirstyAffiliates Pro was installed, but the license was not activated. Please activate it again.', 'thirstyaffiliates'));
     }
 
-    return $result;
-  }
-
-  public function send_mothership_request( $endpoint,
-                                           $args=array(),
-                                           $method='get',
-                                           $blocking=true ) {
-    $domain = defined('TA_MOTHERSHIP_DOMAIN') ? TA_MOTHERSHIP_DOMAIN : 'http://mothership.caseproof.com';
-    $uri = "{$domain}{$endpoint}";
-
-    $arg_array = array(
-      'method'    => strtoupper($method),
-      'body'      => $args,
-      'timeout'   => 15,
-      'blocking'  => $blocking,
-      'sslverify' => false
-    );
-
-    $resp = wp_remote_request($uri, $arg_array);
-
-    // If we're not blocking then the response is irrelevant
-    // So we'll just return true.
-    if($blocking == false) {
-      return true;
+    if(is_wp_error($result)) {
+      $redirect_url = add_query_arg('license_error', urlencode($result->get_error_message()), $redirect_url);
     }
 
-    if(is_wp_error($resp)) {
-      throw new \Exception(__('You had an HTTP error connecting to Caseproof\'s Mothership API', 'thirstyaffiliates'));
-    }
-    else {
-      if(null !== ($json_res = json_decode($resp['body'], true))) {
-        if(isset($json_res['error'])) {
-          throw new \Exception($json_res['error']);
-        }
-        else {
-          return $json_res;
-        }
-      }
-      else {
-        throw new \Exception(__( 'Your License Key was invalid', 'thirstyaffiliates'));
-      }
-    }
-
-    return false;
+    wp_redirect($redirect_url);
+    exit;
   }
 
   /**
@@ -413,26 +381,12 @@ class Authenticator implements Model_Interface , Activatable_Interface , Initiab
   }
 
     /**
-     * Get the license information
+     * Get the details of the activated ThirstyAffiliates Pro license.
      *
-     * @return array|false
+     * @return array|false The license details, false if there is no activated license.
+     *                     See Pro_License_Helper::get_license_info() for the format.
      */
     public function get_license_info() {
-        $license_info = get_site_transient( 'tap_license_info' );
-        $license_key = $this->_helper_functions->get_option( 'tap_slmw_license_key' );
-
-        if ( ! $license_info && ! empty( $license_key ) ) {
-            try {
-                $domain = urlencode( $this->_helper_functions->get_site_domain() );
-                $args = compact( 'domain' );
-                $license_info = $this->send_mothership_request( "/versions/info/{$license_key}", $args, 'post' );
-
-                set_site_transient( 'tap_license_info', $license_info, 24 * HOUR_IN_SECONDS );
-            } catch ( \Exception $e ) {
-                // Fail silently, license info will return false.
-            }
-        }
-
-        return $license_info;
+        return Pro_License_Helper::get_license_info();
     }
 }

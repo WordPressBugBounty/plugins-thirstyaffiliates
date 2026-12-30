@@ -754,9 +754,6 @@ h2.ta-wizard-finished {
   text-align: center;
   color: #091D2E;
 }
-#ta-wizard-activate-license-key {
-  margin-top: 25px;
-}
 .ta-wizard-button-group {
   display: flex;
   gap: 10px;
@@ -841,7 +838,6 @@ h2.ta-wizard-finished {
   color: #223443;
   margin: 0 0 10px 0;
 }
-#ta-wizard-activate-license-container input[type="text"],
 .ta-wizard-popup-field input[type="text"],
 .ta-wizard-popup-field select {
   display: block;
@@ -1002,12 +998,10 @@ h2.ta-wizard-finished {
   color: inherit;
 }
 #ta-license-container .notice,
-#ta-wizard-activate-license-container .notice,
 .ta-wizard-step-1 > .notice {
   margin: 0 0 20px 0;
 }
 #ta-license-container .notice p,
-#ta-wizard-activate-license-container .notice p,
 .ta-wizard-step-1 > .notice p {
   font-size: 15px;
 }

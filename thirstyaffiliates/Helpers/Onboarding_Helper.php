@@ -120,7 +120,7 @@ class Onboarding_Helper {
   }
 
   public static function get_license_type() {
-    $li = get_site_transient('tap_license_info');
+    $li = Pro_License_Helper::get_license_info();
 
     if($li) {
       return $li['product_slug'];

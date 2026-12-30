@@ -89,8 +89,6 @@ var TA_Onboarding = (function($) {
         }
       });
 
-      $('#ta-wizard-activate-license-key').on('click', onboarding.activate_license_key);
-
       $('.ta-wizard-feature').on('click', function () {
         onboarding.toggle_feature($(this));
       });
@@ -321,7 +319,8 @@ var TA_Onboarding = (function($) {
       var edition = TaOnboardingL10n.edition_url_param;
       var license = TaOnboardingL10n.license_url_param;
 
-      if(upgrade_wait_started && (Date.now() - upgrade_wait_started > 45000)) {
+      // Pro caches the license details for 60 seconds, so wait a bit longer than that for the upgrade.
+      if(upgrade_wait_started && (Date.now() - upgrade_wait_started > 75000)) {
         edition = null;
       }
 
@@ -1277,61 +1276,6 @@ var TA_Onboarding = (function($) {
       });
     },
 
-    activate_license_key: function () {
-      var $button = $(this),
-        button_width = $button.width(),
-        button_html = $button.html(),
-        key = $('#ta-wizard-license-key').val();
-
-      if (working || !key) {
-        return;
-      }
-
-      working = true;
-      $button.width(button_width).html(TaOnboardingL10n.loading_icon);
-      $('#ta-wizard-activate-license-container').find('> .notice').remove();
-
-      $.ajax({
-        url: TaOnboardingL10n.ajax_url,
-        method: 'POST',
-        dataType: 'json',
-        data: {
-          action: 'ta_activate_license',
-          _ajax_nonce: TaOnboardingL10n.activate_license_nonce,
-          key: key,
-          onboarding: 1
-        }
-      })
-      .done(function (response) {
-        if (!response || typeof response != 'object' || typeof response.success != 'boolean') {
-          onboarding.activate_license_error('Request failed');
-        } else if (!response.success) {
-          onboarding.activate_license_error(response.data);
-        } else if (response.data === true) {
-          window.location.reload();
-        } else {
-          $('#ta-wizard-activate-license-container').html(response.data);
-          $('#ta-wizard-license-nav-skip').addClass('ta-hidden');
-          $('#ta-wizard-license-nav-continue').removeClass('ta-hidden');
-        }
-      })
-      .fail(function () {
-        onboarding.activate_license_error('Request failed');
-      })
-      .always(function () {
-        working = false;
-        $button.html(button_html).width('auto');
-      });
-    },
-
-    activate_license_error: function (message) {
-      $('#ta-wizard-activate-license-container').prepend(
-        $('<div class="notice notice-error">').append(
-          $('<p>').html(message)
-        )
-      );
-    },
-
     deactivate_license: function () {
       var $button = $(this),
         button_width = $button.width(),
@@ -1350,7 +1294,7 @@ var TA_Onboarding = (function($) {
         method: 'POST',
         dataType: 'json',
         data: {
-          action: 'tap_mothership_deactivate_license',
+          action: 'ta_onboarding_deactivate_license',
           _ajax_nonce: TaOnboardingL10n.deactivate_license_nonce
         }
       })
@@ -1375,7 +1319,7 @@ var TA_Onboarding = (function($) {
     deactivate_license_error: function (message) {
       $('#ta-license-container').prepend(
         $('<div class="notice notice-error">').append(
-          $('<p>').html(message)
+          $('<p>').text(message)
         )
       );
     },
